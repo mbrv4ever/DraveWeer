@@ -1,18 +1,20 @@
 # DraveWeer
 
-Het weerbericht en de verwachting voor jouw plaats, groot en duidelijk.
+Het weerbericht en de verwachting voor jouw plaats, groot en duidelijk. **Versie 2.0 is helemaal opnieuw gemaakt in Rust: supersnel, één klein programma (± 4 MB), niets installeren.**
+
+![DraveWeer](docs/scherm.jpg)
 
 ## 🎬 Uitlegvideo
 
 [![Uitlegvideo DraveWeer](https://dravenlock.nl/video/DraveWeer.jpg)](https://dravenlock.nl/video/DraveWeer.mp4)
 
-[▶ Bekijk de uitlegvideo](https://dravenlock.nl/video/DraveWeer.mp4) (ongeveer 2 minuten, Nederlands)
+[▶ Bekijk de uitlegvideo](https://dravenlock.nl/video/DraveWeer.mp4) (ongeveer 1,5 minuut, Nederlands)
 
-*Categorie: Tools en kantoor · versie 1.1.1*
+*Categorie: Tools en kantoor · versie 2.0*
 
-## ⬇️ Downloaden (Windows, geen Python nodig)
+## ⬇️ Downloaden (Windows, niets installeren)
 
-### [👉 Download DraveWeer 1.1.1](https://github.com/mbrv4ever/DraveWeer/releases/latest)
+### [👉 Download DraveWeer 2.0](https://github.com/mbrv4ever/DraveWeer/releases/latest)
 
 1. Klik op de link en download het **.zip**-bestand.
 2. Pak het uit: rechtsklik → **Alles uitpakken...**
@@ -20,10 +22,35 @@ Het weerbericht en de verwachting voor jouw plaats, groot en duidelijk.
 
 > Zie je een blauw scherm "Windows heeft uw pc beschermd"? Klik op **Meer informatie** → **Toch uitvoeren**.
 
+Had je DraveWeer 1.x? Zet `draveweer_cfg.json` uit de oude map naast de nieuwe **DraveWeer.exe**, dan heb je meteen je favorieten terug.
+
+## Wat kan het?
+
+- Plaats zoeken, met keuze als er meer plaatsen met dezelfde naam zijn.
+- Het weer van nu met een groot, bewegend weericoon (regen, sneeuw, bliksem).
+- Drie meters: temperatuur, wind (pijl = waar hij vandaan komt) en luchtvochtigheid.
+- Het weer van vandaag en morgen in **gewone taal**, met een oranje rand bij storm of onweer.
+- Grafiek van de komende 24 uur met de kans op regen, en 7 dagkaarten.
+- Favorieten, en hij onthoudt je laatste plaats.
+- **Systeemvak:** het kruisje stuurt hem naar het systeemvak, met de temperatuur als icoontje.
+- Ververst vanzelf elke 10 minuten (F5 = nu). Opent maar één keer.
+- Nederlands of Engels, vanzelf volgens je Windows. Snelgids in beide talen in `docs/`.
+
+## English
+
+The weather for your place, big and clear. Version 2.0 is rewritten in Rust: very fast, one small program, no installation. Plain-language forecast with storm warnings, 24-hour graph, 7-day cards, favourites and a system-tray icon showing the temperature. Dutch or English, following your Windows language. See `docs/DraveWeer-QuickGuide.pdf`.
+
 ## Vanaf de broncode
 
-Installeer Python 3.10 – 3.13 en de benodigde pakketten (zie `requirements.txt` als die er is), en start het hoofdbestand (`.py`). Eventuele `.bat`-bestanden doen dit voor je.
+Geschreven in **Rust** (eframe/egui, ureq, tray-icon). Weergegevens: [Open-Meteo](https://open-meteo.com) (gratis, geen sleutel).
+
+```
+cargo build --release
+```
+
+Testen zonder venster: `DraveWeer.exe --zelftest` (uitslag in `cache\zelftest.txt`).
+De oude Python-versie (1.x) staat nog in de map `python-1.x/`.
 
 ## Licentie
 
-Vrije software onder de **GNU GPL v3.0** (zie [LICENSE](LICENSE)). Gemaakt door **Dravenlock** (Roger & Claudio). Donaties welkom, nooit verplicht.
+Vrije software onder de **GNU GPL v3.0** (zie [LICENSE](LICENSE)). Gemaakt door **Dravenlock** (Roger & Claudio). Donaties welkom, nooit verplicht: [paypal.me/roger076](https://paypal.me/roger076) · service@dravenlock.nl

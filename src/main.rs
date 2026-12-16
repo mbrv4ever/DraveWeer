@@ -11,7 +11,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const VERSIE: &str = "2.0";
+const VERSIE: &str = "2.1";
 const DONEER: &str = "https://paypal.me/roger076";
 const MAIL: &str = "service@dravenlock.nl";
 const TITEL: &str = "DraveWeer";
@@ -149,6 +149,99 @@ fn verwachting(d: &Dag, wanneer: &str) -> (String, u8) {
     let mut tekst = format!("{}: {}.", wanneer, zin);
     if !extra.is_empty() { tekst += &format!(" {}.", hoofdletter(&extra.join(", "))); }
     (tekst, w)
+}
+
+// ---------------------------------------------------------------- stem (Leon, vooraf opgenomen stukjes)
+include!(concat!(env!("OUT_DIR"), "/stem_data.rs"));
+const STEM_RATE: u32 = 22050;
+fn stukje(k: &str) -> Option<&'static [u8]> { STEM.iter().find(|(n, _)| *n == k).map(|(_, b)| *b) }
+fn sleutel(s: &str) -> String { s.to_lowercase().replace(' ', "_") }
+/// Een getal als stukjes: -3 -> min, drie.
+fn getal(v: f64) -> Vec<String> {
+    let r = v.round() as i64;
+    let a = r.unsigned_abs().min(160);
+    let mut uit = Vec::new();
+    if r < 0 { uit.push("min".to_string()); }
+    uit.push(format!("n_{}", a));
+    uit
+}
+/// "graad" bij 1 of -1, anders "graden"
+fn graden(v: f64) -> String { if v.round().abs() == 1.0 { "graad".into() } else { "graden".into() } }
+fn soort_stukje(code: i64) -> String { let k = format!("w_{}", code); if stukje(&k).is_some() { k } else { "w_x".into() } }
+/// Zelfde verwachting als de tekst, maar als Leon-stukjes. "." = korte pauze.
+fn verwachting_stem(d: &Dag, wanneer: &str) -> Vec<String> {
+    let mut z: Vec<String> = vec![wanneer.into()];
+    let ww = wind_woord(d.wind);
+    let zwaar = ["storm", "zware storm", "zeer zware storm"];
+    let kern: Option<String> = if let Some(x) = ww.filter(|x| zwaar.contains(x)) { Some(sleutel(x)) }
+        else if d.stoten.map_or(false, |s| s >= 90.0) { Some("kans_op_storm".into()) }
+        else { ww.map(sleutel) };
+    let sneeuw = matches!(d.code, 71 | 73 | 75 | 77 | 85 | 86);
+    let mm = d.mm.unwrap_or(0.0);
+    let regen: Option<String> = if mm >= 20.0 { Some(if sneeuw { "veel_sneeuw" } else { "veel_regen" }.into()) }
+        else if mm >= 8.0 { Some(if sneeuw { "flink_wat_sneeuw" } else { "flink_wat_regen" }.into()) }
+        else if mm >= 1.0 { Some(if sneeuw { "af_en_toe_sneeuw" } else if matches!(d.code, 80 | 81 | 82) { "buien" } else { "af_en_toe_regen" }.into()) }
+        else if d.regen.map_or(false, |k| k >= 40.0) { Some("kans_op_een_bui".into()) } else { None };
+    let mut regen_t: Vec<String> = regen.clone().into_iter().collect();
+    if regen.is_some() && mm >= 8.0 { regen_t.extend(getal(mm)); regen_t.push("mm".into()); }
+    match (&kern, &regen) {
+        (Some(k), Some(_)) => { z.push(k.clone()); z.push("met".into()); z.extend(regen_t); }
+        (Some(k), None) => z.push(k.clone()),
+        (None, Some(_)) => z.extend(regen_t),
+        (None, None) => { z.push(soort_stukje(d.code)); if matches!(d.code, 0..=3) { z.push("en_droog".into()); } }
+    }
+    if let Some(s) = stoot_woord(d.stoten) {
+        z.push("en".into()); z.push(sleutel(s)); z.push("tot".into());
+        z.extend(getal(d.stoten.unwrap_or(0.0))); z.push("kmu".into());
+    }
+    z.push(".".into());
+    if matches!(d.code, 95 | 96 | 99) { z.push("kans_op_onweer".into()); if matches!(d.code, 96 | 99) { z.push("met_hagel".into()); } z.push(".".into()); }
+    if d.min.map_or(false, |m| m <= 0.0) { z.push(if mm >= 0.5 { "kans_op_vorst_en_gladheid" } else { "kans_op_vorst" }.into()); z.push(".".into()); }
+    if d.max.map_or(false, |m| m >= 30.0) { z.push("tropisch_warm".into()); z.push(".".into()); }
+    else if d.max.map_or(false, |m| m >= 25.0) { z.push("zomers_warm".into()); z.push(".".into()); }
+    if let Some(m) = d.max { z.push("max_is".into()); z.extend(getal(m)); z.push(graden(m)); z.push(".".into()); }
+    z
+}
+/// Alles wat Leon zegt bij "Vertel het weer": nu, vandaag en morgen.
+fn weer_zinnen(w: &Weer) -> Vec<String> {
+    let mut z = Vec::new();
+    if let Some(tp) = w.huidig.temp {
+        z.push("nu_is_het".into()); z.extend(getal(tp)); z.push(graden(tp)); z.push("en".into());
+        z.push(soort_stukje(w.huidig.code)); z.push(".".into());
+    }
+    for (i, d) in w.dagen.iter().take(2).enumerate() { z.extend(verwachting_stem(d, if i == 0 { "vandaag" } else { "morgen" })); }
+    z
+}
+/// Plakt de stukjes aan elkaar tot één WAV (in het geheugen). Geeft ook de duur in seconden.
+fn maak_wav(stukjes: &[String]) -> (Vec<u8>, f32) {
+    let stil = |ms: u32| vec![0u8; (STEM_RATE * ms / 1000 * 2) as usize];
+    let mut data: Vec<u8> = stil(150);
+    for k in stukjes {
+        if k == "." { data.extend(stil(380)); continue; }
+        if let Some(b) = stukje(k) { data.extend_from_slice(b); data.extend(stil(70)); }
+    }
+    data.extend(stil(200));
+    let mut w = Vec::with_capacity(44 + data.len());
+    let n = data.len() as u32;
+    w.extend(b"RIFF"); w.extend((36 + n).to_le_bytes()); w.extend(b"WAVEfmt ");
+    w.extend(16u32.to_le_bytes()); w.extend(1u16.to_le_bytes()); w.extend(1u16.to_le_bytes());
+    w.extend(STEM_RATE.to_le_bytes()); w.extend((STEM_RATE * 2).to_le_bytes()); w.extend(2u16.to_le_bytes()); w.extend(16u16.to_le_bytes());
+    w.extend(b"data"); w.extend(n.to_le_bytes()); w.extend(data);
+    let duur = n as f32 / (STEM_RATE * 2) as f32;
+    (w, duur)
+}
+static GELUID: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+/// Speelt af op de achtergrond. Geeft de duur terug (0 = niets te zeggen).
+fn spreek(stukjes: &[String]) -> f32 {
+    stil_zijn();
+    let (wav, duur) = maak_wav(stukjes);
+    let mut g = GELUID.lock().unwrap();
+    *g = wav;
+    #[cfg(windows)] unsafe { win::PlaySoundW(g.as_ptr() as *const u16, 0, 0x0004 | 0x0001 | 0x0002); }
+    duur
+}
+fn stil_zijn() {
+    #[cfg(windows)] unsafe { win::PlaySoundW(std::ptr::null(), 0, 0); }
 }
 
 // ---------------------------------------------------------------- internet
@@ -293,6 +386,9 @@ mod win {
         pub fn SetForegroundWindow(h: isize) -> i32;
         pub fn FindWindowW(c: *const u16, n: *const u16) -> isize;
         pub fn SetTimer(h: isize, id: usize, ms: u32, f: Option<extern "system" fn(isize, u32, usize, u32)>) -> usize;
+    }
+    #[link(name = "winmm")] extern "system" {
+        pub fn PlaySoundW(s: *const u16, h: isize, f: u32) -> i32;
     }
     #[link(name = "kernel32")] extern "system" {
         pub fn CreateMutexW(a: *const u8, o: i32, n: *const u16) -> isize;
@@ -546,6 +642,7 @@ struct App {
     laatste_tik: Instant,
     tray_gemeld: bool,
     hwnd_gezet: bool,
+    praat_tot: Option<Instant>,
 }
 
 impl App {
@@ -558,7 +655,7 @@ impl App {
         std::thread::spawn(move || weer_draad(rx, start, ctx));
         maak_tray();
         let mut a = App { favs, plaats: laatste, zoek: String::new(), zoek_uit: None, gevonden: vec![], melding: None, over: false,
-              deeltjes: vec![], flits: 0.0, laatste_tik: Instant::now(), tray_gemeld: false, hwnd_gezet: false };
+              deeltjes: vec![], flits: 0.0, laatste_tik: Instant::now(), tray_gemeld: false, hwnd_gezet: false, praat_tot: None };
         // verborgen vlaggen voor neutrale schermafdrukken (snelgids/video)
         for arg in std::env::args() {
             if arg == "--over" { a.over = true; }
@@ -773,7 +870,22 @@ impl eframe::App for App {
                         ui.set_width(ui.available_width());
                         let mut s = w.dagen.iter().take(2).map(|d| d.tekst.clone()).collect::<Vec<_>>().join("\n");
                         if wsch >= 2 { s = format!("⚠  {}", s); }
-                        ui.label(egui::RichText::new(s).size(21.0).color(TEXT));
+                        ui.horizontal(|ui| {
+                            if nl() {
+                                let praat = self.praat_tot.map_or(false, |t| Instant::now() < t);
+                                let tekst = if praat { "■  Stop" } else { "🔊  Vertel het weer" };
+                                let r = ui.add(egui::Button::new(egui::RichText::new(tekst).size(20.0).strong().color(Color32::from_rgb(0x08, 0x12, 0x1c)))
+                                    .fill(ACCENT).corner_radius(10.0).min_size(Vec2::new(230.0, 48.0)))
+                                    .on_hover_text("Leon leest het weer van nu, vandaag en morgen voor (F2)");
+                                if r.clicked() || ui.input(|i| i.key_pressed(egui::Key::F2)) {
+                                    if praat { stil_zijn(); self.praat_tot = None; }
+                                    else { let d = spreek(&weer_zinnen(w)); self.praat_tot = Some(Instant::now() + Duration::from_secs_f32(d)); }
+                                }
+                                if praat { ctx.request_repaint_after(Duration::from_millis(250)); }
+                                ui.add_space(12.0);
+                            }
+                            ui.label(egui::RichText::new(s).size(21.0).color(TEXT));
+                        });
                     });
                 }
                 // ---- per uur ----
@@ -874,6 +986,19 @@ fn zelftest() {
     }
     let map = exe_map().join("cache");
     let _ = std::fs::create_dir_all(&map);
+    // Leon: ontbreken er stukjes? En voorbeeld-wavs om te beluisteren.
+    let mut mist: Vec<String> = Vec::new();
+    for (i, (d, wanneer)) in [(&storm, "vandaag"), (&rustig, "morgen"), (&vorst, "vandaag")].iter().enumerate() {
+        let st = verwachting_stem(d, wanneer);
+        for k in &st { if k != "." && stukje(k).is_none() { mist.push(k.clone()); } }
+        let (wav, _) = maak_wav(&st);
+        let _ = std::fs::write(map.join(format!("stemtest_{}.wav", i + 1)), wav);
+        uit.push(format!("     stem {}: {}", i + 1, st.join(" ")));
+    }
+    for n in -30..=160 { for k in getal(n as f64) { if stukje(&k).is_none() { mist.push(k); } } }
+    for c in [0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99] {
+        if stukje(&soort_stukje(c)).is_none() || soort_stukje(c) == "w_x" { mist.push(format!("w_{}", c)); } }
+    uit.push(format!("{} stem: {} stukjes, ontbrekend: {:?}", if mist.is_empty() { "OK  " } else { "FOUT" }, STEM.len(), mist));
     let _ = std::fs::write(map.join("zelftest.txt"), uit.join("\n") + "\n");
 }
 
